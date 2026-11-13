@@ -1,0 +1,54 @@
+[gd_scene format=3 uid="uid://l1xqncxitgut"]
+
+[ext_resource type="Script" uid="uid://c68h4f41k1qal" path="res://scripts/battle/battle_controller.gd" id="1_y4cpw"]
+[ext_resource type="PackedScene" uid="uid://b5dgi03ssj1iq" path="res://scenes/battle/battlefield.tscn" id="2_5ob85"]
+[ext_resource type="Texture2D" uid="uid://wpamaqcupk0r" path="res://assets/sprites/mechs/prototypes/proto_mech2.png" id="3_3uqsy"]
+[ext_resource type="Script" uid="uid://dd2ghp4pv5bp4" path="res://scripts/grid/grid_controller.gd" id="3_oxa14"]
+[ext_resource type="Script" uid="uid://dffsbqjybbv78" path="res://scripts/battle/initiative_controller.gd" id="4_3uqsy"]
+[ext_resource type="Texture2D" uid="uid://cw2w4djyftuxs" path="res://assets/sprites/mechs/prototypes/proto_mech.png" id="4_jrmtg"]
+[ext_resource type="Script" uid="uid://ck0bedtrmom2w" path="res://scripts/battle/turn_controller.gd" id="5_jrmtg"]
+[ext_resource type="Script" uid="uid://76snbib7aihq" path="res://scripts/combat/displacement_system.gd" id="6_8d5e5"]
+[ext_resource type="PackedScene" uid="uid://cfavtps23s5c" path="res://scenes/ui/battle_hud.tscn" id="7_o6j4v"]
+
+[node name="Battle" type="Node2D" unique_id=956603992]
+script = ExtResource("1_y4cpw")
+
+[node name="Battlefield" parent="." unique_id=1002692426 instance=ExtResource("2_5ob85")]
+
+[node name="Sprite2D" parent="Battlefield/UnitLayer/GruntA" parent_id_path=PackedInt32Array(1002692426, 707172998) index="3" unique_id=576803937]
+texture = ExtResource("3_3uqsy")
+
+[node name="Sprite2D" parent="Battlefield/UnitLayer/GruntB" parent_id_path=PackedInt32Array(1002692426, 1425909269) index="3" unique_id=1738783394]
+texture = ExtResource("3_3uqsy")
+
+[node name="Sprite2D" parent="Battlefield/UnitLayer/Elite" parent_id_path=PackedInt32Array(1002692426, 530555448) index="3" unique_id=1885516826]
+texture = ExtResource("4_jrmtg")
+
+[node name="Systems" type="Node" parent="." unique_id=1750069915]
+
+[node name="GridController" type="Node" parent="Systems" unique_id=105536836]
+script = ExtResource("3_oxa14")
+
+[node name="InitiativeController" type="Node" parent="Systems" unique_id=2111575856]
+script = ExtResource("4_3uqsy")
+
+[node name="TurnController" type="Node" parent="Systems" unique_id=532202696]
+script = ExtResource("5_jrmtg")
+
+[node name="DisplacementSystem" type="Node" parent="Systems" unique_id=1264937336]
+script = ExtResource("6_8d5e5")
+
+[node name="CameraRig" type="Node2D" parent="." unique_id=515529373]
+
+[node name="Camera2D" type="Camera2D" parent="CameraRig" unique_id=700525405]
+position = Vector2(128, 128)
+
+[node name="BattleHUD" parent="." unique_id=733208435 instance=ExtResource("7_o6j4v")]
+
+[node name="Audio" type="Node" parent="." unique_id=1512951315]
+
+[node name="MusicPlayer" type="AudioStreamPlayer" parent="Audio" unique_id=356293221]
+
+[node name="SFXPlayer" type="AudioStreamPlayer" parent="Audio" unique_id=1425216443]
+
+[editable path="Battlefield"]

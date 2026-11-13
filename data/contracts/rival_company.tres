@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="ContractDefinition" format=3 uid="uid://canoowo2fvub1"]
+
+[ext_resource type="Script" uid="uid://kjjvrdberqn7" path="res://resources/definitions/contract_definition.gd" id="1_nqyfo"]
+[ext_resource type="PackedScene" uid="uid://l1xqncxitgut" path="res://scenes/battle/rival_battle.tscn" id="1_vdpwk"]
+
+[resource]
+script = ExtResource("1_nqyfo")
+contract_id = &"rival_company"
+display_name = "RIVAL COMPANY SKIRMISH"
+description = "Destroy the opposing mech company."
+mission_type = 1
+battle_scene = ExtResource("1_vdpwk")
+salvage_reward = 40
+metadata/_custom_type_script = "uid://kjjvrdberqn7"

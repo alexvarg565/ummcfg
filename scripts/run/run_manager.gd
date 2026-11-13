@@ -14,9 +14,9 @@ const SETTLEMENT_DEFENSE: ContractDefinition = \
 		"res://data/contracts/settlement_defense.tres"
 	)
 
-const TEST_CONTRACT: ContractDefinition = \
+const RIVAL_COMPANY: ContractDefinition = \
 	preload(
-		"res://data/contracts/test_contract.tres"
+		"res://data/contracts/rival_company.tres"
 	)
 
 
@@ -54,12 +54,9 @@ func _setup_available_contracts() -> void:
 	)
 
 	available_contracts.append(
-		TEST_CONTRACT
+		RIVAL_COMPANY
 	)
 
-
-	# Default to Settlement Defense when starting
-	# a fresh run.
 	if current_contract == null:
 		current_contract = \
 			SETTLEMENT_DEFENSE
@@ -105,14 +102,12 @@ func start_contract() -> void:
 
 		return
 
-
 	if current_contract.battle_scene == null:
 		push_error(
 			"Cannot start contract: selected contract has no battle scene."
 		)
 
 		return
-
 
 	get_tree().change_scene_to_packed(
 		current_contract.battle_scene
@@ -127,14 +122,11 @@ func complete_contract() -> void:
 
 		return
 
-
 	contracts_completed += 1
-
 
 	add_salvage(
 		current_contract.salvage_reward
 	)
-
 
 	go_to_contract_screen()
 

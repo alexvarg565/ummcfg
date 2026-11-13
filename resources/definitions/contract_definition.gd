@@ -3,6 +3,16 @@ extends Resource
 
 
 # ==================================================
+# MISSION TYPES
+# ==================================================
+
+enum MissionType {
+	SETTLEMENT_DEFENSE,
+	ELIMINATION
+}
+
+
+# ==================================================
 # IDENTITY
 # ==================================================
 
@@ -20,6 +30,9 @@ extends Resource
 # ==================================================
 
 @export_group("Mission")
+
+@export var mission_type: MissionType = \
+	MissionType.SETTLEMENT_DEFENSE
 
 @export var battle_scene: PackedScene
 
