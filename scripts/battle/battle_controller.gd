@@ -12,6 +12,13 @@ const OBSTACLE_SCENE: PackedScene = preload(
 	"res://scenes/terrain/battlefield_obstacle.tscn"
 )
 
+# Optional debug overrides; no scene edits required. -1 selects a fresh seed/pattern.
+@export var battlefield_seed: int = -1
+@export_enum("Random:-1", "Open Center:0", "Broken Divider:1", "Scattered Clusters:2")
+var battlefield_pattern: int = -1
+
+var battlefield_layout: BattlefieldLayout
+
 
 const PLAYER_MOVE_STEP_DURATION: float = 0.10
 
@@ -166,9 +173,9 @@ func _ready() -> void:
 
 	_register_unit_signals()
 
-	_place_obstacles()
-
-	_place_units()
+	if not _setup_battlefield():
+		push_error("Battlefield setup failed; turns have not started.")
+		return
 
 	_setup_mission()
 
@@ -215,8 +222,6 @@ func _setup_settlement_defense() -> void:
 
 	objective_structure.visible = true
 
-
-	_place_objective()
 
 	_register_objective_signals()
 
@@ -341,86 +346,88 @@ func _register_objective_signals() -> void:
 		)
 
 
-func _place_units() -> void:
-	var spawn_positions: Dictionary = {
-		"MechA": Vector2i(1, 2),
-		"MechB": Vector2i(1, 4),
-		"MechC": Vector2i(1, 6),
+func _setup_battlefield() -> bool:
+	var contract: ContractDefinition = RunManager.get_current_contract()
+	if contract == null:
+		push_error("Cannot generate a battlefield without a contract.")
+		return false
+	if _is_settlement_defense() and objective_structure == null:
+		push_error("Settlement Defense requires an ObjectiveStructure.")
+		return false
+	if not grid_controller.occupied_tiles.is_empty() or not grid_controller.static_blockers.is_empty() or obstacle_layer.get_child_count() != 0:
+		push_error("Battlefield setup requires an empty grid and obstacle layer.")
+		return false
 
-		"GruntA": Vector2i(6, 2),
-		"Elite": Vector2i(6, 4),
-		"GruntB": Vector2i(6, 6)
-	}
+	# Editor: Project Settings > Editor > Run > Main Run Args.
+	# Example: -- --battlefield-seed=123 --battlefield-pattern=1
+	for argument: String in OS.get_cmdline_user_args():
+		if argument.begins_with("--battlefield-seed="):
+			var value: String = argument.get_slice("=", 1)
+			if not value.is_valid_int():
+				push_error("Invalid battlefield seed: %s" % value)
+				return false
+			battlefield_seed = value.to_int()
+		elif argument.begins_with("--battlefield-pattern="):
+			var value: String = argument.get_slice("=", 1)
+			if not value.is_valid_int():
+				push_error("Invalid battlefield pattern: %s" % value)
+				return false
+			battlefield_pattern = value.to_int()
+
+	if battlefield_seed == -1:
+		var seed_rng := RandomNumberGenerator.new()
+		seed_rng.randomize()
+		battlefield_seed = seed_rng.randi()
+	var generator := BattlefieldGenerator.new()
+	battlefield_layout = generator.generate(player_units.size(), enemy_units.size(), _is_settlement_defense(), battlefield_seed, battlefield_pattern)
+	if battlefield_layout == null:
+		push_error("Cannot generate battlefield: seed=%d pattern=%d players=%d enemies=%d" % [battlefield_seed, battlefield_pattern, player_units.size(), enemy_units.size()])
+		return false
+	print("Battlefield: pattern=%s (%d) seed=%d attempts=%d fallback=%s" % [battlefield_layout.pattern_name(), battlefield_layout.pattern, battlefield_layout.random_seed, battlefield_layout.attempts, battlefield_layout.used_fallback])
+
+	# Apply only a validated plan. Every live registration is still checked.
+	if _apply_battlefield_layout():
+		return true
+	_clear_failed_battlefield()
+	return false
 
 
+func _apply_battlefield_layout() -> bool:
+	for cell: Vector2i in battlefield_layout.obstacles:
+		if not _spawn_obstacle(cell, battlefield_layout.obstacles[cell]):
+			return false
+	for index: int in range(player_units.size()):
+		if not grid_controller.register_unit(player_units[index], battlefield_layout.player_spawns[index]):
+			return false
+	for index: int in range(enemy_units.size()):
+		if not grid_controller.register_unit(enemy_units[index], battlefield_layout.enemy_spawns[index]):
+			return false
+	if _is_settlement_defense():
+		if not grid_controller.register_static_blocker(objective_structure, battlefield_layout.generator_cell):
+			return false
+		objective_structure.set_grid_position(battlefield_layout.generator_cell)
+	return true
+
+
+func _clear_failed_battlefield() -> void:
+	grid_controller.occupied_tiles.clear()
+	grid_controller.static_blockers.clear()
+	for child: Node in obstacle_layer.get_children():
+		child.free()
 	for unit: Unit in all_units:
-
-		if not spawn_positions.has(
-			unit.name
-		):
-
-			continue
-
-
-		var spawn_cell: Vector2i = \
-			spawn_positions[unit.name]
+		unit.set_grid_position(Vector2i.ZERO)
+		unit.visible = false
+	if objective_structure != null:
+		objective_structure.visible = false
+	push_error("Could not apply validated battlefield; partial placements cleared.")
 
 
-		grid_controller.register_unit(
-			unit,
-			spawn_cell
-		)
-
-
-func _place_objective() -> void:
-	if objective_structure == null:
-		return
-
-
-	var objective_cell: Vector2i = \
-		Vector2i(
-			3,
-			3
-		)
-
-
-	objective_structure.set_grid_position(
-		objective_cell
-	)
-
-
-	var registered: bool = \
-		grid_controller.register_static_blocker(
-			objective_structure,
-			objective_cell
-		)
-
-
-	if not registered:
-		push_error(
-			"Could not place objective structure at %s."
-			% objective_cell
-		)
-
-
-# ==================================================
-# STATIC TERRAIN: CHECKPOINT 1
-# ==================================================
-
-func _place_obstacles() -> void:
-	# Fixed test layout. Checkpoint 2 will choose validated layouts.
-	# These cells avoid all six spawn tiles and the generator (3, 3).
-	_spawn_obstacle(Vector2i(3, 1), BattlefieldObstacle.ObstacleType.ROCK)
-	_spawn_obstacle(Vector2i(4, 4), BattlefieldObstacle.ObstacleType.BUILDING)
-	_spawn_obstacle(Vector2i(3, 6), BattlefieldObstacle.ObstacleType.SCRAP)
-
-
-func _spawn_obstacle(cell: Vector2i, kind: BattlefieldObstacle.ObstacleType) -> void:
+func _spawn_obstacle(cell: Vector2i, kind: BattlefieldObstacle.ObstacleType) -> bool:
 	var obstacle: BattlefieldObstacle = OBSTACLE_SCENE.instantiate() as BattlefieldObstacle
 
 	if obstacle == null:
 		push_error("Could not instantiate BattlefieldObstacle.")
-		return
+		return false
 
 	obstacle.name = "Obstacle_%d_%d" % [cell.x, cell.y]
 	obstacle.configure(cell, kind)
@@ -430,9 +437,10 @@ func _spawn_obstacle(cell: Vector2i, kind: BattlefieldObstacle.ObstacleType) -> 
 	if not grid_controller.register_static_blocker(obstacle, cell):
 		push_error("Obstacle cell %s is invalid or already occupied." % cell)
 		obstacle.free()
-		return
+		return false
 
 	obstacle_layer.add_child(obstacle)
+	return true
 
 
 # ==================================================
