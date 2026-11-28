@@ -90,52 +90,17 @@ func _draw() -> void:
 		)
 
 
-func _draw_intent(
-	intent: EnemyIntent
-) -> void:
-	var actor_cell: Vector2i = \
-		intent.actor.grid_position
+func _draw_intent(intent: EnemyIntent) -> void:
+	_draw_movement_path(intent.actor.grid_position, intent.visible_movement_path)
+	if intent.shot_clear:
+		var start: Vector2 = _cell_center(intent.attack_origin)
+		var end: Vector2 = intent.impact_position
+		draw_line(start, end, ATTACK_COLOR, ATTACK_LINE_WIDTH, false)
+		_draw_arrowhead(start, end, ATTACK_COLOR, ATTACK_LINE_WIDTH)
+		if intent.impact_cell != intent.display_target_cell:
+			_draw_target_cell(intent.display_target_cell, false)
+		_draw_target_cell(intent.impact_cell)
 
-	var remaining_movement: Array[Vector2i] = \
-		_get_remaining_movement_path(
-			intent,
-			actor_cell
-		)
-
-	var attack_origin: Vector2i = \
-		actor_cell
-
-	# --------------------------------------------------
-	# MOVEMENT PLAN
-	# --------------------------------------------------
-
-	if not remaining_movement.is_empty():
-		_draw_movement_path(
-			actor_cell,
-			remaining_movement
-		)
-
-		attack_origin = remaining_movement[
-			remaining_movement.size() - 1
-		]
-
-	# --------------------------------------------------
-	# ATTACK PLAN
-	# --------------------------------------------------
-
-	_draw_attack_path(
-		attack_origin,
-		intent.target_cell
-	)
-
-	_draw_target_cell(
-		intent.target_cell
-	)
-
-
-# ==================================================
-# MOVEMENT PATH
-# ==================================================
 
 func _draw_movement_path(
 	start_cell: Vector2i,
@@ -154,189 +119,6 @@ func _draw_movement_path(
 
 		previous_cell = next_cell
 
-
-func _get_remaining_movement_path(
-	intent: EnemyIntent,
-	current_cell: Vector2i
-) -> Array[Vector2i]:
-	var remaining: Array[Vector2i] = []
-
-	if intent.movement_path.is_empty():
-		return remaining
-
-	# The enemy has not moved yet.
-	if current_cell == intent.planned_start_cell:
-		return intent.movement_path.duplicate()
-
-	# If the enemy has already moved through part
-	# of its planned path, only draw what remains.
-	var current_index: int = \
-		intent.movement_path.find(
-			current_cell
-		)
-
-	if current_index < 0:
-		return remaining
-
-	var next_index: int = \
-		current_index + 1
-
-	while next_index < intent.movement_path.size():
-		remaining.append(
-			intent.movement_path[next_index]
-		)
-
-		next_index += 1
-
-	return remaining
-
-
-# ==================================================
-# ATTACK PATH
-# ==================================================
-
-func _draw_attack_path(
-	origin: Vector2i,
-	target: Vector2i
-) -> void:
-	if origin == target:
-		return
-
-	var attack_path: Array[Vector2i] = \
-		_build_cardinal_attack_path(
-			origin,
-			target
-		)
-
-	var previous_cell: Vector2i = \
-		origin
-
-	for next_cell: Vector2i in attack_path:
-		_draw_cardinal_segment(
-			previous_cell,
-			next_cell,
-			ATTACK_COLOR,
-			ATTACK_LINE_WIDTH
-		)
-
-		previous_cell = next_cell
-
-
-func _build_cardinal_attack_path(
-	origin: Vector2i,
-	target: Vector2i
-) -> Array[Vector2i]:
-	var path: Array[Vector2i] = []
-
-	var current: Vector2i = \
-		origin
-
-	var x_distance: int = \
-		absi(
-			target.x - current.x
-		)
-
-	var y_distance: int = \
-		absi(
-			target.y - current.y
-		)
-
-	# Draw along the larger axis first.
-	#
-	# This keeps the visualization predictable
-	# while ensuring every segment is strictly:
-	#
-	# ↑ ↓ ← →
-	if x_distance >= y_distance:
-		current = _append_horizontal_steps(
-			path,
-			current,
-			target
-		)
-
-		current = _append_vertical_steps(
-			path,
-			current,
-			target
-		)
-
-	else:
-		current = _append_vertical_steps(
-			path,
-			current,
-			target
-		)
-
-		current = _append_horizontal_steps(
-			path,
-			current,
-			target
-		)
-
-	return path
-
-
-func _append_horizontal_steps(
-	path: Array[Vector2i],
-	start: Vector2i,
-	target: Vector2i
-) -> Vector2i:
-	var current: Vector2i = \
-		start
-
-	while current.x != target.x:
-		var step_x: int = 0
-
-		if target.x > current.x:
-			step_x = 1
-
-		elif target.x < current.x:
-			step_x = -1
-
-		current += Vector2i(
-			step_x,
-			0
-		)
-
-		path.append(
-			current
-		)
-
-	return current
-
-
-func _append_vertical_steps(
-	path: Array[Vector2i],
-	start: Vector2i,
-	target: Vector2i
-) -> Vector2i:
-	var current: Vector2i = \
-		start
-
-	while current.y != target.y:
-		var step_y: int = 0
-
-		if target.y > current.y:
-			step_y = 1
-
-		elif target.y < current.y:
-			step_y = -1
-
-		current += Vector2i(
-			0,
-			step_y
-		)
-
-		path.append(
-			current
-		)
-
-	return current
-
-
-# ==================================================
-# CARDINAL SEGMENTS
-# ==================================================
 
 func _draw_cardinal_segment(
 	from_cell: Vector2i,
@@ -451,7 +233,7 @@ func _draw_arrowhead(
 # ==================================================
 
 func _draw_target_cell(
-	cell: Vector2i
+	cell: Vector2i, filled: bool = true
 ) -> void:
 	var tile_size: float = \
 		float(
@@ -471,15 +253,12 @@ func _draw_target_cell(
 		)
 	)
 
-	draw_rect(
-		target_rect,
-		TARGET_FILL_COLOR,
-		true
-	)
+	if filled:
+		draw_rect(target_rect, TARGET_FILL_COLOR, true)
 
 	draw_rect(
 		target_rect,
-		TARGET_BORDER_COLOR,
+		TARGET_BORDER_COLOR if filled else Color(1.0, 0.4, 0.15, 0.35),
 		false,
 		2.0
 	)

@@ -3,6 +3,7 @@ extends Node
 
 
 const PUSH_DURATION: float = 0.14
+var is_animating: bool = false
 
 
 @onready var grid_controller: GridController = \
@@ -137,6 +138,7 @@ func _animate_push(
 ) -> void:
 	if target == null:
 		return
+	is_animating = true
 
 	var tween: Tween = \
 		create_tween()
@@ -151,3 +153,4 @@ func _animate_push(
 	).set_ease(
 		Tween.EASE_OUT
 	)
+	tween.finished.connect(func() -> void: is_animating = false)
