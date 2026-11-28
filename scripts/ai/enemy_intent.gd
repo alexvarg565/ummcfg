@@ -1,6 +1,14 @@
 class_name EnemyIntent
 extends RefCounted
 
+enum Action { WAIT, MOVE, ATTACK }
+var action: Action = Action.ATTACK
+var shot_clear: bool = false
+var visible_movement_path: Array[Vector2i] = []
+var attack_origin: Vector2i
+var display_target_cell: Vector2i
+var impact_position: Vector2
+var impact_cell: Vector2i
 
 var actor: Unit
 
@@ -59,6 +67,16 @@ func get_move_destination() -> Vector2i:
 
 func has_planned_movement() -> bool:
 	return not movement_path.is_empty()
+
+
+func remaining_movement_path() -> Array[Vector2i]:
+	if actor.grid_position == planned_start_cell:
+		return movement_path.duplicate()
+	var index: int = movement_path.find(actor.grid_position)
+	var remaining: Array[Vector2i] = []
+	if index >= 0:
+		remaining.assign(movement_path.slice(index + 1))
+	return remaining
 
 
 # ==================================================

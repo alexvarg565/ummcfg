@@ -18,6 +18,9 @@ const OBSTACLE_SCENE: PackedScene = preload(
 var battlefield_pattern: int = -1
 
 var battlefield_layout: BattlefieldLayout
+var line_of_fire: LineOfFire
+var attack_resolver: AttackResolver
+var enemy_planner: EnemyPlanner
 
 
 const PLAYER_MOVE_STEP_DURATION: float = 0.10
@@ -26,14 +29,6 @@ const ENEMY_START_DELAY: float = 0.35
 const ENEMY_MOVE_STEP_DURATION: float = 0.14
 const ENEMY_POST_MOVE_DELAY: float = 0.10
 const ENEMY_ATTACK_DELAY: float = 0.40
-
-
-const OBJECTIVE_TARGET_PRIORITY_BONUS: int = 2
-
-const INVALID_TARGET_CELL: Vector2i = Vector2i(
-	-999,
-	-999
-)
 
 
 # ==================================================
@@ -129,6 +124,18 @@ var enemy_intents: Dictionary = {}
 
 func _ready() -> void:
 	print("Battle initialized.")
+	line_of_fire = LineOfFire.new(grid_controller)
+	enemy_planner = EnemyPlanner.new(grid_controller, line_of_fire)
+	attack_resolver = AttackResolver.new()
+	attack_resolver.grid = grid_controller
+	attack_resolver.line_of_fire = line_of_fire
+	attack_resolver.turns = turn_controller
+	attack_resolver.displacement = displacement_system
+	attack_resolver.feedback = combat_feedback
+	attack_resolver.effect_layer = $Battlefield/EffectLayer
+	$Systems.add_child(attack_resolver)
+	attack_resolver.busy_changed.connect(_on_attack_busy_changed)
+	attack_resolver.unit_displaced.connect(_on_unit_displaced)
 
 	var contract: ContractDefinition = \
 		RunManager.get_current_contract()
@@ -493,7 +500,7 @@ func _unhandled_input(
 		return
 
 
-	if is_player_movement_animating:
+	if is_player_movement_animating or attack_resolver.busy:
 		return
 
 
@@ -535,7 +542,7 @@ func _on_hud_attack_requested() -> void:
 	if not turn_controller.battle_running:
 		return
 
-	if is_player_movement_animating:
+	if is_player_movement_animating or attack_resolver.busy:
 		return
 
 	_try_enter_attack_mode()
@@ -545,7 +552,7 @@ func _on_hud_end_turn_requested() -> void:
 	if not turn_controller.battle_running:
 		return
 
-	if is_player_movement_animating:
+	if is_player_movement_animating or attack_resolver.busy:
 		return
 
 	_try_end_player_activation()
@@ -695,208 +702,9 @@ func _plan_enemy_intents() -> void:
 	_refresh_intent_highlights()
 
 
-func _create_enemy_intent(
-	enemy: Unit
-) -> EnemyIntent:
-	if enemy.weapon == null:
-		return null
+func _create_enemy_intent(enemy: Unit) -> EnemyIntent:
+	return enemy_planner.plan(enemy, player_units, objective_structure if _is_settlement_defense() else null)
 
-
-	var target_cell: Vector2i = \
-		_find_best_enemy_target_cell(
-			enemy
-		)
-
-
-	if target_cell == INVALID_TARGET_CELL:
-		return null
-
-
-	var intent: EnemyIntent = \
-		EnemyIntent.new(
-			enemy,
-			target_cell,
-			enemy.weapon
-		)
-
-
-	var destination: Vector2i = \
-		_choose_enemy_plan_destination(
-			enemy,
-			intent
-		)
-
-
-	if destination == enemy.grid_position:
-		return intent
-
-
-	var path: Array[Vector2i] = \
-		grid_controller.get_shortest_path(
-			enemy.grid_position,
-			destination
-		)
-
-
-	intent.set_movement_path(
-		path
-	)
-
-
-	return intent
-
-
-# ==================================================
-# ENEMY TARGET SELECTION
-# ==================================================
-
-func _find_best_enemy_target_cell(
-	enemy: Unit
-) -> Vector2i:
-	var best_cell: Vector2i = \
-		INVALID_TARGET_CELL
-
-
-	var best_score: int = 999999
-
-
-	# ----------------------------------------------
-	# PLAYER MECH TARGETS
-	# ----------------------------------------------
-
-	for candidate: Unit in player_units:
-
-		if candidate == null:
-			continue
-
-		if not candidate.is_alive:
-			continue
-
-
-		var score: int = \
-			_get_grid_distance(
-				enemy.grid_position,
-				candidate.grid_position
-			)
-
-
-		if score < best_score:
-
-			best_score = score
-
-			best_cell = \
-				candidate.grid_position
-
-
-	# ----------------------------------------------
-	# SETTLEMENT DEFENSE OBJECTIVE
-	# ----------------------------------------------
-
-	if (
-		_is_settlement_defense()
-		and objective_structure != null
-		and not objective_structure.is_destroyed
-	):
-
-		var objective_distance: int = \
-			_get_grid_distance(
-				enemy.grid_position,
-				objective_structure.grid_position
-			)
-
-
-		var objective_score: int = \
-			objective_distance \
-			- OBJECTIVE_TARGET_PRIORITY_BONUS
-
-
-		if objective_score <= best_score:
-
-			best_score = objective_score
-
-			best_cell = \
-				objective_structure.grid_position
-
-
-	return best_cell
-
-
-func _choose_enemy_plan_destination(
-	enemy: Unit,
-	intent: EnemyIntent
-) -> Vector2i:
-	if enemy.weapon == null:
-		return enemy.grid_position
-
-
-	var reachable_cells: Array[Vector2i] = \
-		grid_controller.get_reachable_cells(
-			enemy.grid_position,
-			enemy.movement_range
-		)
-
-
-	var best_cell: Vector2i = \
-		enemy.grid_position
-
-
-	var best_score: int = \
-		_get_attack_position_score(
-			enemy.weapon,
-			best_cell,
-			intent.target_cell
-		)
-
-
-	var best_move_distance: int = 0
-
-
-	for cell: Vector2i in reachable_cells:
-
-		var score: int = \
-			_get_attack_position_score(
-				enemy.weapon,
-				cell,
-				intent.target_cell
-			)
-
-
-		var move_distance: int = \
-			_get_grid_distance(
-				enemy.grid_position,
-				cell
-			)
-
-
-		if score < best_score:
-
-			best_score = score
-
-			best_move_distance = \
-				move_distance
-
-			best_cell = cell
-
-			continue
-
-
-		if (
-			score == best_score
-			and move_distance < best_move_distance
-		):
-
-			best_move_distance = \
-				move_distance
-
-			best_cell = cell
-
-
-	return best_cell
-
-
-# ==================================================
-# ENEMY PLAN VISUALIZATION
-# ==================================================
 
 func _refresh_intent_highlights() -> void:
 	var visible_intents: Array[EnemyIntent] = []
@@ -919,6 +727,7 @@ func _refresh_intent_highlights() -> void:
 			continue
 
 
+		enemy_planner.refresh(intent, objective_structure if _is_settlement_defense() else null)
 		visible_intents.append(
 			intent
 		)
@@ -936,6 +745,8 @@ func _refresh_intent_highlights() -> void:
 func _execute_enemy_turn(
 	enemy: Unit
 ) -> void:
+	if not turn_controller.battle_running or not turn_controller.is_units_turn(enemy):
+		return
 	if not enemy.is_alive:
 
 		turn_controller.end_current_activation()
@@ -948,7 +759,7 @@ func _execute_enemy_turn(
 	).timeout
 
 
-	if not turn_controller.battle_running:
+	if not turn_controller.battle_running or not turn_controller.is_units_turn(enemy):
 		return
 
 
@@ -982,9 +793,11 @@ func _execute_enemy_turn(
 			enemy,
 			intent
 		)
+	if not turn_controller.battle_running or not turn_controller.is_units_turn(enemy):
+		return
 
 
-	_adjust_intent_for_actual_firing_position(
+	_finish_enemy_movement(
 		enemy,
 		intent
 	)
@@ -1000,7 +813,7 @@ func _execute_enemy_turn(
 		).timeout
 
 
-		if not turn_controller.battle_running:
+		if not turn_controller.battle_running or not turn_controller.is_units_turn(enemy):
 			return
 
 
@@ -1015,23 +828,19 @@ func _execute_enemy_turn(
 		intent
 	):
 
-		_execute_enemy_attack(
+		await _execute_enemy_attack(
 			intent
 		)
 
-	else:
-
-		combat_feedback.show_miss(
-			intent.target_cell
-		)
-
+	if not turn_controller.battle_running or not turn_controller.is_units_turn(enemy):
+		return
 
 	await get_tree().create_timer(
 		ENEMY_ATTACK_DELAY
 	).timeout
 
 
-	if not turn_controller.battle_running:
+	if not turn_controller.battle_running or not turn_controller.is_units_turn(enemy):
 		return
 
 
@@ -1070,8 +879,8 @@ func _execute_planned_enemy_movement(
 	var moved: bool = false
 
 
-	for planned_cell: Vector2i in \
-		intent.movement_path:
+	var remaining: Array[Vector2i] = intent.remaining_movement_path()
+	for planned_cell: Vector2i in remaining:
 
 		if not grid_controller.is_inside_grid(
 			planned_cell
@@ -1080,6 +889,9 @@ func _execute_planned_enemy_movement(
 			break
 
 
+		var step: Vector2i = planned_cell - enemy.grid_position
+		if absi(step.x) + absi(step.y) != 1:
+			break
 		if grid_controller.is_occupied(
 			planned_cell
 		):
@@ -1164,48 +976,20 @@ func _animate_enemy_move_step(
 	await tween.finished
 
 
-func _adjust_intent_for_actual_firing_position(
-	enemy: Unit,
-	intent: EnemyIntent
-) -> void:
-	if enemy == null:
-		return
-
-	if intent == null:
-		return
-
+func _finish_enemy_movement(enemy: Unit, intent: EnemyIntent) -> void:
 	if intent.movement_path.is_empty():
 		return
+	# Stopping short must not choose another attack tile. Pushes translate plans
+	# explicitly in _on_unit_displaced; ordinary movement preserves the commitment.
+	intent.set_movement_path([])
+	intent.planned_start_cell = enemy.grid_position
 
-
-	var planned_destination: Vector2i = \
-		intent.get_move_destination()
-
-
-	var actual_destination: Vector2i = \
-		enemy.grid_position
-
-
-	var firing_position_difference: Vector2i = \
-		actual_destination \
-		- planned_destination
-
-
-	if firing_position_difference == Vector2i.ZERO:
-		return
-
-
-	intent.target_cell += \
-		firing_position_difference
-
-
-# ==================================================
-# ENEMY ATTACK
-# ==================================================
 
 func _can_execute_enemy_attack(
 	intent: EnemyIntent
 ) -> bool:
+	if intent.action != EnemyIntent.Action.ATTACK:
+		return false
 	if intent.actor == null:
 		return false
 
@@ -1221,105 +1005,20 @@ func _can_execute_enemy_attack(
 		return false
 
 
-	return _is_target_in_weapon_range(
-		intent.weapon,
-		intent.actor.grid_position,
-		intent.target_cell
+	return line_of_fire.can_attack_from(
+		intent.actor, intent.actor.grid_position, intent.target_cell, intent.weapon,
+		objective_structure if _is_settlement_defense() else null, true
 	)
 
 
-func _execute_enemy_attack(
-	intent: EnemyIntent
-) -> void:
-	intent.actor.mark_acted()
-
-
-	var unit_target: Unit = \
-		grid_controller.get_unit_at(
-			intent.target_cell
-		)
-
-
-	if unit_target != null:
-
-		var unit_damage: int = \
-			_roll_weapon_damage(
-				intent.weapon
-			)
-
-
-		var unit_target_cell: Vector2i = \
-			unit_target.grid_position
-
-
-		unit_target.take_damage(
-			unit_damage
-		)
-
-
-		combat_feedback.show_damage(
-			unit_target_cell,
-			unit_damage
-		)
-
-
-		_apply_weapon_displacement(
-			intent.actor,
-			unit_target,
-			intent.weapon
-		)
-
-
-		return
-
-
-	# Static objective structures only exist as valid
-	# attack targets during Settlement Defense.
-	if _is_settlement_defense():
-
-		var blocker: Node2D = \
-			grid_controller.get_static_blocker_at(
-				intent.target_cell
-			)
-
-
-		var objective_target: ObjectiveStructure = \
-			blocker as ObjectiveStructure
-
-
-		if (
-			objective_target != null
-			and not objective_target.is_destroyed
-		):
-
-			var objective_damage: int = \
-				_roll_weapon_damage(
-					intent.weapon
-				)
-
-
-			objective_target.take_damage(
-				objective_damage
-			)
-
-
-			combat_feedback.show_damage(
-				intent.target_cell,
-				objective_damage
-			)
-
-
-			return
-
-
-	combat_feedback.show_miss(
-		intent.target_cell
+func _execute_enemy_attack(intent: EnemyIntent) -> void:
+	intent.action = EnemyIntent.Action.WAIT
+	_refresh_intent_highlights()
+	await attack_resolver.attack(
+		intent.actor, intent.target_cell,
+		objective_structure if _is_settlement_defense() else null, true
 	)
 
-
-# ==================================================
-# PLAYER SELECTION / MOVEMENT
-# ==================================================
 
 func _on_cell_selected(
 	cell: Vector2i
@@ -1327,7 +1026,7 @@ func _on_cell_selected(
 	if not turn_controller.battle_running:
 		return
 
-	if is_player_movement_animating:
+	if is_player_movement_animating or attack_resolver.busy:
 		return
 
 
@@ -1450,7 +1149,7 @@ func _move_selected_unit(
 	if not selected_unit.can_move():
 		return
 
-	if is_player_movement_animating:
+	if is_player_movement_animating or attack_resolver.busy:
 		return
 
 
@@ -1524,6 +1223,7 @@ func _move_selected_unit(
 
 
 	moving_unit.mark_moved()
+	_refresh_intent_highlights()
 
 
 	is_player_movement_animating = false
@@ -1577,7 +1277,7 @@ func _try_enter_attack_mode() -> void:
 	if not turn_controller.battle_running:
 		return
 
-	if is_player_movement_animating:
+	if is_player_movement_animating or attack_resolver.busy:
 		return
 
 
@@ -1630,17 +1330,25 @@ func _try_enter_attack_mode() -> void:
 			active_unit.weapon.min_range,
 			active_unit.weapon.max_range
 		)
-
-
-	attack_highlights.show_cells(
-		valid_attack_cells
+	valid_attack_cells = valid_attack_cells.filter(func(cell: Vector2i) -> bool:
+		return line_of_fire.can_attack_from(active_unit, active_unit.grid_position, cell, active_unit.weapon)
 	)
+
+
+	var impacts: Dictionary[Vector2i, Vector2i] = {}
+	for cell: Vector2i in valid_attack_cells:
+		impacts[cell] = line_of_fire.trace(active_unit.grid_position, cell, null, active_unit).hit_cell
+	attack_highlights.show_cells(valid_attack_cells, impacts)
 
 
 func _try_attack_cell(
 	cell: Vector2i
 ) -> void:
 	if selected_unit == null:
+		return
+	if is_player_movement_animating or attack_resolver.busy:
+		return
+	if not turn_controller.battle_running or not selected_unit.can_act():
 		return
 
 
@@ -1664,86 +1372,23 @@ func _try_attack_cell(
 	)
 
 
-func _execute_basic_attack(
-	attacker: Unit,
-	target: Unit
-) -> void:
-	if attacker.weapon == null:
+func _execute_basic_attack(attacker: Unit, target: Unit) -> void:
+	var resolved: bool = await attack_resolver.attack(attacker, target.grid_position)
+	if not resolved or not turn_controller.battle_running:
 		return
-
-
-	var weapon: WeaponDefinition = \
-		attacker.weapon
-
-
-	var damage: int = \
-		_roll_weapon_damage(
-			weapon
-		)
-
-
-	var target_cell: Vector2i = \
-		target.grid_position
-
-
-	target.take_damage(
-		damage
-	)
-
-
-	combat_feedback.show_damage(
-		target_cell,
-		damage
-	)
-
-
-	_apply_weapon_displacement(
-		attacker,
-		target,
-		weapon
-	)
-
-
-	# A killing blow can end the battle inside take_damage().
-	# The results overlay has already disabled the combat controls.
-	if not turn_controller.battle_running:
-		return
-
-
-	attacker.mark_acted()
-
-
-	battle_hud.refresh_unit(
-		attacker
-	)
-
-
-	battle_hud.refresh_player_controls(
-		attacker
-	)
-
-
+	battle_hud.refresh_unit(attacker)
+	battle_hud.refresh_player_controls(attacker)
 	_exit_attack_mode()
 
 
-func _roll_weapon_damage(
-	weapon: WeaponDefinition
-) -> int:
-	var total: int = \
-		weapon.damage_bonus
-
-
-	for _roll_index: int in range(
-		weapon.damage_dice
-	):
-
-		total += randi_range(
-			1,
-			weapon.damage_sides
-		)
-
-
-	return total
+func _on_attack_busy_changed(value: bool) -> void:
+	if not is_inside_tree() or not turn_controller.battle_running:
+		return
+	var active: Unit = turn_controller.active_unit
+	if value or active == null or not active.is_player_unit():
+		battle_hud.set_player_controls_enabled(false)
+	else:
+		battle_hud.refresh_player_controls(active)
 
 
 func _exit_attack_mode() -> void:
@@ -1764,73 +1409,13 @@ func _exit_attack_mode() -> void:
 # WEAPON EFFECTS / DISPLACEMENT
 # ==================================================
 
-func _apply_weapon_displacement(
-	attacker: Unit,
-	target: Unit,
-	weapon: WeaponDefinition
-) -> void:
-	if attacker == null:
-		return
-
-	if target == null:
-		return
-
-	if weapon == null:
-		return
-
-	if not target.is_alive:
-		return
-
-	if weapon.push_distance <= 0:
-		return
-
-
-	var old_cell: Vector2i = \
-		target.grid_position
-
-
-	var pushed: bool = \
-		displacement_system.try_push(
-			attacker,
-			target,
-			weapon.push_distance
-		)
-
-
-	if not pushed:
-		return
-
-
-	var new_cell: Vector2i = \
-		target.grid_position
-
-
-	var displacement: Vector2i = \
-		new_cell - old_cell
-
-
-	if (
-		target.is_enemy_unit()
-		and enemy_intents.has(target)
-	):
-
-		var intent: EnemyIntent = \
-			enemy_intents[target] as EnemyIntent
-
-
+func _on_unit_displaced(target: Unit, offset: Vector2i) -> void:
+	if target.is_enemy_unit() and enemy_intents.has(target):
+		var intent: EnemyIntent = enemy_intents[target] as EnemyIntent
 		if intent != null:
-
-			intent.translate_plan(
-				displacement
-			)
-
-
+			intent.translate_plan(offset)
 	_refresh_intent_highlights()
 
-
-# ==================================================
-# OBJECTIVE EVENTS
-# ==================================================
 
 func _on_objective_health_changed(
 	structure: ObjectiveStructure,
@@ -2033,6 +1618,7 @@ func _end_battle(
 
 
 	turn_controller.stop_battle()
+	attack_resolver.cancel()
 
 
 	_clear_selection_state()
@@ -2097,7 +1683,7 @@ func _try_end_player_activation() -> void:
 	if not turn_controller.battle_running:
 		return
 
-	if is_player_movement_animating:
+	if is_player_movement_animating or attack_resolver.busy:
 		return
 
 
@@ -2144,73 +1730,3 @@ func _clear_selection_state() -> void:
 
 	input_mode = \
 		InputMode.NORMAL
-
-
-# ==================================================
-# COMBAT HELPERS
-# ==================================================
-
-func _get_attack_position_score(
-	weapon: WeaponDefinition,
-	origin: Vector2i,
-	target: Vector2i
-) -> int:
-	var distance: int = \
-		_get_grid_distance(
-			origin,
-			target
-		)
-
-
-	if (
-		distance >= weapon.min_range
-		and distance <= weapon.max_range
-	):
-
-		return 0
-
-
-	if distance > weapon.max_range:
-
-		return (
-			distance
-			- weapon.max_range
-		)
-
-
-	return (
-		weapon.min_range
-		- distance
-	)
-
-
-func _is_target_in_weapon_range(
-	weapon: WeaponDefinition,
-	origin: Vector2i,
-	target: Vector2i
-) -> bool:
-	var distance: int = \
-		_get_grid_distance(
-			origin,
-			target
-		)
-
-
-	return (
-		distance >= weapon.min_range
-		and distance <= weapon.max_range
-	)
-
-
-func _get_grid_distance(
-	a: Vector2i,
-	b: Vector2i
-) -> int:
-	return (
-		absi(
-			a.x - b.x
-		)
-		+ absi(
-			a.y - b.y
-		)
-	)
